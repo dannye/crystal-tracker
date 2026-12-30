@@ -175,32 +175,21 @@ std::vector<Command> copy_snippet(const std::vector<Command> &commands, int32_t 
 	return snippet;
 }
 
-Parsed_Song::Result calc_channel_length(
+template <typename Visitor>
+void traverse_channel(
 	const std::vector<Command> &commands,
 	std::vector<Command>::const_iterator start_itr,
 	std::vector<Command>::const_iterator end_itr,
 	int32_t start_speed,
 	int32_t start_drumkit,
-	int32_t &loop_tick,
-	int32_t &end_tick,
-	Extra_Info *info = nullptr
+	Visitor &visitor
 ) {
 	int32_t tick = 0;
-	loop_tick = -1;
-	end_tick = -1;
-	int32_t speed = start_speed;
-	int32_t volume = 0;
-	int32_t fade = 0;
-	int32_t drumkit = start_drumkit;
 
-	struct Label_Info {
-		int32_t tick = 0;
-		int32_t index = 0;
-		int32_t speed = 0;
-		int32_t volume = 0;
-		int32_t fade = 0;
-		int32_t drumkit = 0;
-	};
+	Note_View note;
+	note.octave = 8;
+	note.speed = start_speed;
+	note.drumkit = start_drumkit;
 
 	auto command_itr = start_itr;
 
@@ -208,11 +197,10 @@ Parsed_Song::Result calc_channel_length(
 	std::stack<decltype(command_itr)> call_stack;
 	std::set<std::string> visited_labels_during_call;
 	std::set<std::string> visited_labels_not_during_call;
-	std::map<std::string, Label_Info> label_infos;
 
-	while (command_itr != end_itr) {
+	while (command_itr != end_itr && !visitor.done) {
 		for (const std::string &label : command_itr->labels) {
-			label_infos.insert({ label, { tick, itr_index(commands, command_itr), speed, volume, fade, drumkit } });
+			visitor.on_label(label, tick, itr_index(commands, command_itr), note);
 			if (call_stack.size() > 0) {
 				visited_labels_during_call.insert(label);
 			}
@@ -221,220 +209,7 @@ Parsed_Song::Result calc_channel_length(
 			}
 		}
 
-		if (command_itr->type == Command_Type::NOTE) {
-			tick += command_itr->note.length * speed;
-		}
-		else if (command_itr->type == Command_Type::DRUM_NOTE) {
-			if (drumkit == -1) {
-				return Parsed_Song::Result::SONG_NO_DRUMKIT_SELECTED;
-			}
-			tick += command_itr->drum_note.length * speed;
-		}
-		else if (command_itr->type == Command_Type::REST) {
-			tick += command_itr->rest.length * speed;
-		}
-		else if (command_itr->type == Command_Type::NOTE_TYPE) {
-			speed = command_itr->note_type.speed;
-			volume = command_itr->note_type.volume;
-			fade = command_itr->note_type.fade;
-		}
-		else if (command_itr->type == Command_Type::DRUM_SPEED) {
-			speed = command_itr->drum_speed.speed;
-		}
-		else if (command_itr->type == Command_Type::VOLUME_ENVELOPE) {
-			volume = command_itr->volume_envelope.volume;
-			fade = command_itr->volume_envelope.fade;
-		}
-		else if (command_itr->type == Command_Type::TOGGLE_NOISE) {
-			if (drumkit == -1 && command_itr->toggle_noise.drumkit == -1) {
-				return Parsed_Song::Result::SONG_TOGGLE_NOISE_ALREADY_DISABLED;
-			}
-			if (drumkit != -1 && command_itr->toggle_noise.drumkit != -1) {
-				return Parsed_Song::Result::SONG_TOGGLE_NOISE_ALREADY_ENABLED;
-			}
-			drumkit = command_itr->toggle_noise.drumkit;
-		}
-		else if (command_itr->type == Command_Type::SOUND_JUMP) {
-			if (
-				!visited_labels_not_during_call.count(command_itr->target) ||
-				(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
-			) {
-				command_itr = find_note_with_label(commands, command_itr->target);
-				continue;
-			}
-			const Label_Info &label_info = label_infos.at(command_itr->target);
-			loop_tick = label_info.tick;
-			end_tick = tick;
-			if (info) {
-				info->loop_index = label_info.index;
-				info->speed_at_loop = label_info.speed;
-				info->volume_at_loop = label_info.volume;
-				info->fade_at_loop = label_info.fade;
-				info->drumkit_at_loop = label_info.drumkit;
-
-				info->end_index = itr_index(commands, command_itr);
-				info->speed_at_end = speed;
-				info->volume_at_end = volume;
-				info->fade_at_end = fade;
-				info->drumkit_at_end = drumkit;
-			}
-			if (loop_tick == end_tick) {
-				return Parsed_Song::Result::SONG_EMPTY_LOOP;
-			}
-			if (loop_stack.size() > 0) {
-				return Parsed_Song::Result::SONG_UNFINISHED_LOOP;
-			}
-			if (call_stack.size() > 0) {
-				return Parsed_Song::Result::SONG_UNFINISHED_CALL;
-			}
-			break; // song is finished
-		}
-		else if (command_itr->type == Command_Type::SOUND_LOOP) {
-			if (loop_stack.size() > 0 && loop_stack.top().first == command_itr) {
-				loop_stack.top().second -= 1;
-				if (loop_stack.top().second == 0) {
-					loop_stack.pop();
-				}
-				else {
-					command_itr = find_note_with_label(commands, command_itr->target);
-					continue;
-				}
-			}
-			else {
-				if (command_itr->sound_loop.loop_count == 0) {
-					if (
-						!visited_labels_not_during_call.count(command_itr->target) ||
-						(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
-					) {
-						command_itr = find_note_with_label(commands, command_itr->target);
-						continue;
-					}
-					const Label_Info &label_info = label_infos.at(command_itr->target);
-					loop_tick = label_info.tick;
-					end_tick = tick;
-					if (info) {
-						info->loop_index = label_info.index;
-						info->speed_at_loop = label_info.speed;
-						info->volume_at_loop = label_info.volume;
-						info->fade_at_loop = label_info.fade;
-						info->drumkit_at_loop = label_info.drumkit;
-
-						info->end_index = itr_index(commands, command_itr);
-						info->speed_at_end = speed;
-						info->volume_at_end = volume;
-						info->fade_at_end = fade;
-						info->drumkit_at_end = drumkit;
-					}
-					if (loop_tick == end_tick) {
-						return Parsed_Song::Result::SONG_EMPTY_LOOP;
-					}
-					if (loop_stack.size() > 0) {
-						return Parsed_Song::Result::SONG_UNFINISHED_LOOP;
-					}
-					if (call_stack.size() > 0) {
-						return Parsed_Song::Result::SONG_UNFINISHED_CALL;
-					}
-					break; // song is finished
-				}
-				else if (command_itr->sound_loop.loop_count > 1) {
-					// nested loops not allowed
-					if (loop_stack.size() > 0) {
-						return Parsed_Song::Result::SONG_NESTED_LOOP;
-					}
-
-					loop_stack.emplace(command_itr, command_itr->sound_loop.loop_count - 1);
-					command_itr = find_note_with_label(commands, command_itr->target);
-					continue;
-				}
-			}
-		}
-		else if (command_itr->type == Command_Type::SOUND_CALL) {
-			// nested calls not allowed
-			if (call_stack.size() > 0) {
-				return Parsed_Song::Result::SONG_NESTED_CALL;
-			}
-
-			call_stack.push(command_itr);
-			command_itr = find_note_with_label(commands, command_itr->target);
-			continue;
-		}
-		else if (command_itr->type == Command_Type::SOUND_RET) {
-			if (call_stack.size() == 0) {
-				end_tick = tick;
-				if (info) {
-					info->loop_index = -1;
-					info->speed_at_loop = -1;
-					info->volume_at_loop = -1;
-					info->fade_at_loop = -1;
-					info->drumkit_at_loop = -1;
-
-					info->end_index = itr_index(commands, command_itr);
-					info->speed_at_end = speed;
-					info->volume_at_end = volume;
-					info->fade_at_end = fade;
-					info->drumkit_at_end = drumkit;
-				}
-				if (loop_stack.size() > 0) {
-					return Parsed_Song::Result::SONG_UNFINISHED_LOOP;
-				}
-				break; // song is finished
-			}
-			else {
-				command_itr = call_stack.top();
-				call_stack.pop();
-				visited_labels_during_call.clear();
-			}
-		}
-		else if (command_itr->type == Command_Type::SPEED) {
-			speed = command_itr->speed.speed;
-		}
-		else if (command_itr->type == Command_Type::CHANNEL_VOLUME) {
-			volume = command_itr->channel_volume.volume;
-		}
-		else if (command_itr->type == Command_Type::FADE_WAVE) {
-			fade = command_itr->fade_wave.fade;
-		}
-		++command_itr;
-	}
-
-	end_tick = tick;
-	return Parsed_Song::Result::SONG_OK;
-}
-
-Parsed_Song::Result calc_channel_length(const std::vector<Command> &commands, int32_t &loop_tick, int32_t &end_tick, Extra_Info *info) {
-	return calc_channel_length(commands, commands.begin(), commands.end(), 1, -1, loop_tick, end_tick, info);
-}
-
-int32_t calc_snippet_length(const std::vector<Command> &commands, const std::vector<Command>::const_iterator &start_itr, const std::vector<Command>::const_iterator &end_itr, const Note_View &start_view) {
-	int32_t loop_tick, end_tick;
-	Parsed_Song::Result r = calc_channel_length(commands, start_itr, end_itr, start_view.speed, start_view.drumkit, loop_tick, end_tick);
-	assert(r == Parsed_Song::Result::SONG_OK);
-	return end_tick;
-}
-
-Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int32_t min_tick) {
-	int32_t tick = 0;
-
-	Note_View note;
-	note.octave = 8;
-	note.speed = 1;
-
-	auto command_itr = commands.begin();
-
-	std::stack<std::pair<decltype(command_itr), int32_t>> loop_stack;
-	std::stack<decltype(command_itr)> call_stack;
-	std::set<std::string> visited_labels_during_call;
-	std::set<std::string> visited_labels_not_during_call;
-
-	while (command_itr != commands.end()) {
-		for (const std::string &label : command_itr->labels) {
-			if (call_stack.size() > 0) {
-				visited_labels_during_call.insert(label);
-			}
-			else {
-				visited_labels_not_during_call.insert(label);
-			}
-		}
+		bool stacks_empty = (loop_stack.size() == 0 && call_stack.size() == 0);
 
 		if (command_itr->type == Command_Type::NOTE) {
 			note.length = command_itr->note.length;
@@ -442,9 +217,7 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 			tick += note.length * note.speed;
 			note.index = itr_index(commands, command_itr);
 
-			if (note.index == index && tick >= min_tick) {
-				return note;
-			}
+			visitor.on_note_or_rest(command_itr->type, note, tick, stacks_empty);
 
 			note.slide_duration = 0;
 			note.slide_octave = 0;
@@ -456,9 +229,7 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 			tick += note.length * note.speed;
 			note.index = itr_index(commands, command_itr);
 
-			if (note.index == index && tick >= min_tick) {
-				return note;
-			}
+			visitor.on_note_or_rest(command_itr->type, note, tick, stacks_empty);
 		}
 		else if (command_itr->type == Command_Type::REST) {
 			note.length = command_itr->rest.length;
@@ -466,9 +237,7 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 			tick += note.length * note.speed;
 			note.index = itr_index(commands, command_itr);
 
-			if (note.index == index && tick >= min_tick) {
-				return note;
-			}
+			visitor.on_note_or_rest(command_itr->type, note, tick, stacks_empty);
 
 			note.slide_duration = 0;
 			note.slide_octave = 0;
@@ -510,6 +279,7 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 			note.vibrato_rate = command_itr->vibrato.rate;
 		}
 		else if (command_itr->type == Command_Type::TOGGLE_NOISE) {
+			visitor.on_toggle_noise(note.drumkit, command_itr->toggle_noise.drumkit);
 			note.drumkit = command_itr->toggle_noise.drumkit;
 		}
 		else if (command_itr->type == Command_Type::FORCE_STEREO_PANNING) {
@@ -522,13 +292,14 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 		}
 		else if (command_itr->type == Command_Type::SOUND_JUMP) {
 			if (
-				!visited_labels_not_during_call.count(command_itr->target) ||
+				(call_stack.size() == 0 && !visited_labels_not_during_call.count(command_itr->target)) ||
 				(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target)) ||
-				tick <= min_tick
+				visitor.on_jump(tick)
 			) {
 				command_itr = find_note_with_label(commands, command_itr->target);
 				continue;
 			}
+			visitor.on_main_loop_end(note, tick, loop_stack.size() > 0, call_stack.size() > 0, itr_index(commands, command_itr), command_itr->target);
 			break; // song is finished
 		}
 		else if (command_itr->type == Command_Type::SOUND_LOOP) {
@@ -536,6 +307,8 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 				loop_stack.top().second -= 1;
 				if (loop_stack.top().second == 0) {
 					loop_stack.pop();
+					stacks_empty = (loop_stack.size() == 0 && call_stack.size() == 0);
+					visitor.on_loop_finished(note, tick, stacks_empty, itr_index(commands, command_itr));
 				}
 				else {
 					command_itr = find_note_with_label(commands, command_itr->target);
@@ -545,18 +318,19 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 			else {
 				if (command_itr->sound_loop.loop_count == 0) {
 					if (
-						!visited_labels_not_during_call.count(command_itr->target) ||
+						(call_stack.size() == 0 && !visited_labels_not_during_call.count(command_itr->target)) ||
 						(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target)) ||
-						tick <= min_tick
+						visitor.on_jump(tick)
 					) {
 						command_itr = find_note_with_label(commands, command_itr->target);
 						continue;
 					}
+					visitor.on_main_loop_end(note, tick, loop_stack.size() > 0, call_stack.size() > 0, itr_index(commands, command_itr), command_itr->target);
 					break; // song is finished
 				}
 				else if (command_itr->sound_loop.loop_count > 1) {
-					// nested loops not allowed
-					assert(loop_stack.size() == 0);
+					visitor.on_loop_start(loop_stack.size() > 0);
+					if (visitor.done) break;
 
 					loop_stack.emplace(command_itr, command_itr->sound_loop.loop_count - 1);
 					command_itr = find_note_with_label(commands, command_itr->target);
@@ -565,8 +339,8 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 			}
 		}
 		else if (command_itr->type == Command_Type::SOUND_CALL) {
-			// nested calls not allowed
-			assert(call_stack.size() == 0);
+			visitor.on_call_start(call_stack.size() > 0);
+			if (visitor.done) break;
 
 			call_stack.push(command_itr);
 			command_itr = find_note_with_label(commands, command_itr->target);
@@ -574,12 +348,15 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 		}
 		else if (command_itr->type == Command_Type::SOUND_RET) {
 			if (call_stack.size() == 0) {
+				visitor.on_song_end(note, tick, loop_stack.size() > 0, itr_index(commands, command_itr));
 				break; // song is finished
 			}
 			else {
 				command_itr = call_stack.top();
 				call_stack.pop();
 				visited_labels_during_call.clear();
+				stacks_empty = (loop_stack.size() == 0 && call_stack.size() == 0);
+				visitor.on_call_finished(note, tick, stacks_empty, itr_index(commands, command_itr));
 			}
 		}
 		else if (command_itr->type == Command_Type::LOAD_WAVE) {
@@ -611,324 +388,381 @@ Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int
 		++command_itr;
 	}
 
-	assert(false);
-	return note;
+	visitor.on_finished(tick);
 }
+
+struct Channel_Length_Visitor {
+	int32_t &loop_tick;
+	int32_t &end_tick;
+	Extra_Info *info;
+
+	Parsed_Song::Result result;
+	bool done = false;
+
+	Channel_Length_Visitor(int32_t &loop, int32_t &end, Extra_Info *i) : loop_tick(loop), end_tick(end), info(i) {
+		loop_tick = -1;
+		end_tick = -1;
+	}
+
+	struct Label_Info {
+		int32_t tick = 0;
+		int32_t index = 0;
+		int32_t speed = 0;
+		int32_t volume = 0;
+		int32_t fade = 0;
+		int32_t drumkit = 0;
+	};
+	std::map<std::string, Label_Info> label_infos;
+
+	void on_label(const std::string &label, int32_t tick, int32_t index, const Note_View &note) {
+		label_infos.insert({ label, { tick, index, note.speed, note.volume, note.fade, note.drumkit } });
+	}
+
+	void on_note_or_rest(Command_Type type, const Note_View &note, int32_t, bool) {
+		if (type == Command_Type::DRUM_NOTE && note.drumkit == -1) {
+			result = Parsed_Song::Result::SONG_NO_DRUMKIT_SELECTED;
+			done = true;
+		}
+	}
+
+	void on_toggle_noise(int32_t current_drumkit, int32_t new_drumkit) {
+		if (current_drumkit == -1 && new_drumkit == -1) {
+			result = Parsed_Song::Result::SONG_TOGGLE_NOISE_ALREADY_DISABLED;
+			done = true;
+		}
+		if (current_drumkit != -1 && new_drumkit != -1) {
+			result = Parsed_Song::Result::SONG_TOGGLE_NOISE_ALREADY_ENABLED;
+			done = true;
+		}
+	}
+
+	bool on_jump(int32_t) {
+		return false;
+	}
+
+	void on_main_loop_end(const Note_View &note, int32_t tick, bool in_loop, bool in_call, int32_t index, const std::string &target) {
+		const Label_Info &label_info = label_infos.at(target);
+		loop_tick = label_info.tick;
+		end_tick = tick;
+		if (info) {
+			info->loop_index = label_info.index;
+			info->speed_at_loop = label_info.speed;
+			info->volume_at_loop = label_info.volume;
+			info->fade_at_loop = label_info.fade;
+			info->drumkit_at_loop = label_info.drumkit;
+
+			info->end_index = index;
+			info->speed_at_end = note.speed;
+			info->volume_at_end = note.volume;
+			info->fade_at_end = note.fade;
+			info->drumkit_at_end = note.drumkit;
+		}
+		if (loop_tick == end_tick) {
+			result = Parsed_Song::Result::SONG_EMPTY_LOOP;
+			done = true;
+		}
+		else if (in_loop) {
+			result = Parsed_Song::Result::SONG_UNFINISHED_LOOP;
+			done = true;
+		}
+		else if (in_call) {
+			result = Parsed_Song::Result::SONG_UNFINISHED_CALL;
+			done = true;
+		}
+	}
+
+	void on_song_end(const Note_View &note, int32_t tick, bool in_loop, int32_t index) {
+		end_tick = tick;
+		if (info) {
+			info->loop_index = -1;
+			info->speed_at_loop = -1;
+			info->volume_at_loop = -1;
+			info->fade_at_loop = -1;
+			info->drumkit_at_loop = -1;
+
+			info->end_index = index;
+			info->speed_at_end = note.speed;
+			info->volume_at_end = note.volume;
+			info->fade_at_end = note.fade;
+			info->drumkit_at_end = note.drumkit;
+		}
+		if (in_loop) {
+			result = Parsed_Song::Result::SONG_UNFINISHED_LOOP;
+			done = true;
+		}
+	}
+
+	void on_loop_start(bool already_in_loop) {
+		if (already_in_loop) {
+			result = Parsed_Song::Result::SONG_NESTED_LOOP;
+			done = true;
+		}
+	}
+
+	void on_loop_finished(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_call_start(bool already_in_call) {
+		if (already_in_call) {
+			result = Parsed_Song::Result::SONG_NESTED_CALL;
+			done = true;
+		}
+	}
+
+	void on_call_finished(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_finished(int32_t tick) {
+		if (done) return;
+		end_tick = tick;
+		result = Parsed_Song::Result::SONG_OK;
+		done = true;
+	}
+};
+
+Parsed_Song::Result calc_channel_length(
+	const std::vector<Command> &commands,
+	std::vector<Command>::const_iterator start_itr,
+	std::vector<Command>::const_iterator end_itr,
+	int32_t start_speed,
+	int32_t start_drumkit,
+	int32_t &loop_tick,
+	int32_t &end_tick,
+	Extra_Info *info = nullptr
+) {
+	Channel_Length_Visitor visitor(loop_tick, end_tick, info);
+	traverse_channel(commands, start_itr, end_itr, start_speed, start_drumkit, visitor);
+	return visitor.result;
+}
+
+Parsed_Song::Result calc_channel_length(const std::vector<Command> &commands, int32_t &loop_tick, int32_t &end_tick, Extra_Info *info) {
+	return calc_channel_length(commands, commands.begin(), commands.end(), 1, -1, loop_tick, end_tick, info);
+}
+
+int32_t calc_snippet_length(const std::vector<Command> &commands, const std::vector<Command>::const_iterator &start_itr, const std::vector<Command>::const_iterator &end_itr, const Note_View &start_view) {
+	int32_t loop_tick, end_tick;
+	Parsed_Song::Result r = calc_channel_length(commands, start_itr, end_itr, start_view.speed, start_view.drumkit, loop_tick, end_tick);
+	assert(r == Parsed_Song::Result::SONG_OK);
+	return end_tick;
+}
+
+struct Note_View_Visitor {
+	int32_t target_index;
+	int32_t min_tick;
+
+	Note_View result;
+	bool done = false;
+
+	Note_View_Visitor(int32_t index, int32_t min_t) : target_index(index), min_tick(min_t) {}
+
+	void on_label(const std::string &, int32_t, int32_t, const Note_View &) {}
+
+	void on_note_or_rest(Command_Type, const Note_View &note, int32_t tick, bool) {
+		if (note.index == target_index && tick >= min_tick) {
+			result = note;
+			done = true;
+		}
+	}
+
+	void on_toggle_noise(int32_t, int32_t) {}
+
+	bool on_jump(int32_t tick) {
+		return tick <= min_tick;
+	}
+
+	void on_main_loop_end(const Note_View &, int32_t, bool, bool, int32_t, const std::string &) {}
+
+	void on_song_end(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_loop_start(bool already_in_loop) {
+		assert(!already_in_loop);
+	}
+
+	void on_loop_finished(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_call_start(bool already_in_call) {
+		assert(!already_in_call);
+	}
+
+	void on_call_finished(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_finished(int32_t) {
+		assert(done);
+	}
+};
+
+Note_View get_note_view(const std::vector<Command> &commands, int32_t index, int32_t min_tick) {
+	Note_View_Visitor visitor(index, min_tick);
+	traverse_channel(commands, commands.begin(), commands.end(), 1, -1, visitor);
+	return visitor.result;
+}
+
+struct Base_Index_Visitor {
+	int32_t start_tick;
+	int32_t end_tick;
+	int32_t &drumkit_at_base;
+
+	int32_t base_index = -1;
+	bool done = false;
+
+	Base_Index_Visitor(int32_t start, int32_t end, int32_t &drumkit) : start_tick(start), end_tick(end), drumkit_at_base(drumkit) {
+		drumkit_at_base = -1;
+	}
+
+	void on_label(const std::string &, int32_t, int32_t, const Note_View &) {}
+
+	void check_update_base(int32_t tick, bool stacks_empty, int32_t index, int32_t drumkit) {
+		if (tick > start_tick && tick <= end_tick && stacks_empty) {
+			base_index = index;
+			drumkit_at_base = drumkit;
+		}
+		if (tick > end_tick || (tick == end_tick && stacks_empty)) {
+			done = true;
+		}
+	}
+
+	void on_note_or_rest(Command_Type, const Note_View &note, int32_t tick, bool stacks_empty) {
+		check_update_base(tick, stacks_empty, note.index, note.drumkit);
+	}
+
+	void on_toggle_noise(int32_t, int32_t) {}
+
+	bool on_jump(int32_t) {
+		return false;
+	}
+
+	void on_main_loop_end(const Note_View &, int32_t, bool, bool, int32_t, const std::string &) {}
+
+	void on_song_end(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_loop_start(bool already_in_loop) {
+		assert(!already_in_loop);
+	}
+
+	void on_loop_finished(const Note_View &note, int32_t tick, bool stacks_empty, int32_t index) {
+		check_update_base(tick, stacks_empty, index, note.drumkit);
+	}
+
+	void on_call_start(bool already_in_call) {
+		assert(!already_in_call);
+	}
+
+	void on_call_finished(const Note_View &note, int32_t tick, bool stacks_empty, int32_t index) {
+		check_update_base(tick, stacks_empty, index, note.drumkit);
+	}
+
+	void on_finished(int32_t) {
+		if (!done) base_index = -1;
+	}
+};
 
 // get the last note or rest that is before `end_tick` which is not part of a loop or a call
 int32_t get_base_index(const std::vector<Command> &commands, int32_t start_tick, int32_t end_tick, int32_t &drumkit_at_base) {
-	int32_t tick = 0;
-	int32_t speed = 1;
-	int32_t drumkit = -1;
-
-	int32_t base_index = -1;
-	drumkit_at_base = -1;
-
-	auto command_itr = commands.begin();
-
-	std::stack<std::pair<decltype(command_itr), int32_t>> loop_stack;
-	std::stack<decltype(command_itr)> call_stack;
-	std::set<std::string> visited_labels_during_call;
-	std::set<std::string> visited_labels_not_during_call;
-
-	while (command_itr != commands.end()) {
-		for (const std::string &label : command_itr->labels) {
-			if (call_stack.size() > 0) {
-				visited_labels_during_call.insert(label);
-			}
-			else {
-				visited_labels_not_during_call.insert(label);
-			}
-		}
-
-		if (command_itr->type == Command_Type::NOTE) {
-			tick += command_itr->note.length * speed;
-
-			if (tick > start_tick && tick <= end_tick && loop_stack.size() == 0 && call_stack.size() == 0) {
-				base_index = itr_index(commands, command_itr);
-				drumkit_at_base = drumkit;
-			}
-			if (tick > end_tick || (tick == end_tick && loop_stack.size() == 0 && call_stack.size() == 0)) {
-				return base_index;
-			}
-		}
-		else if (command_itr->type == Command_Type::DRUM_NOTE) {
-			tick += command_itr->drum_note.length * speed;
-
-			if (tick > start_tick && tick <= end_tick && loop_stack.size() == 0 && call_stack.size() == 0) {
-				base_index = itr_index(commands, command_itr);
-				drumkit_at_base = drumkit;
-			}
-			if (tick > end_tick || (tick == end_tick && loop_stack.size() == 0 && call_stack.size() == 0)) {
-				return base_index;
-			}
-		}
-		else if (command_itr->type == Command_Type::REST) {
-			tick += command_itr->rest.length * speed;
-
-			if (tick > start_tick && tick <= end_tick && loop_stack.size() == 0 && call_stack.size() == 0) {
-				base_index = itr_index(commands, command_itr);
-				drumkit_at_base = drumkit;
-			}
-			if (tick > end_tick || (tick == end_tick && loop_stack.size() == 0 && call_stack.size() == 0)) {
-				return base_index;
-			}
-		}
-		else if (command_itr->type == Command_Type::NOTE_TYPE) {
-			speed = command_itr->note_type.speed;
-		}
-		else if (command_itr->type == Command_Type::DRUM_SPEED) {
-			speed = command_itr->drum_speed.speed;
-		}
-		else if (command_itr->type == Command_Type::TOGGLE_NOISE) {
-			drumkit = command_itr->toggle_noise.drumkit;
-		}
-		else if (command_itr->type == Command_Type::SOUND_JUMP) {
-			if (
-				!visited_labels_not_during_call.count(command_itr->target) ||
-				(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
-			) {
-				command_itr = find_note_with_label(commands, command_itr->target);
-				continue;
-			}
-			break; // song is finished
-		}
-		else if (command_itr->type == Command_Type::SOUND_LOOP) {
-			if (loop_stack.size() > 0 && loop_stack.top().first == command_itr) {
-				loop_stack.top().second -= 1;
-				if (loop_stack.top().second == 0) {
-					loop_stack.pop();
-					if (tick > start_tick && tick <= end_tick && loop_stack.size() == 0 && call_stack.size() == 0) {
-						base_index = itr_index(commands, command_itr);
-						drumkit_at_base = drumkit;
-					}
-					if (tick > end_tick || (tick == end_tick && loop_stack.size() == 0 && call_stack.size() == 0)) {
-						return base_index;
-					}
-				}
-				else {
-					command_itr = find_note_with_label(commands, command_itr->target);
-					continue;
-				}
-			}
-			else {
-				if (command_itr->sound_loop.loop_count == 0) {
-					if (
-						!visited_labels_not_during_call.count(command_itr->target) ||
-						(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
-					) {
-						command_itr = find_note_with_label(commands, command_itr->target);
-						continue;
-					}
-					break; // song is finished
-				}
-				else if (command_itr->sound_loop.loop_count > 1) {
-					// nested loops not allowed
-					assert(loop_stack.size() == 0);
-
-					loop_stack.emplace(command_itr, command_itr->sound_loop.loop_count - 1);
-					command_itr = find_note_with_label(commands, command_itr->target);
-					continue;
-				}
-			}
-		}
-		else if (command_itr->type == Command_Type::SOUND_CALL) {
-			// nested calls not allowed
-			assert(call_stack.size() == 0);
-
-			call_stack.push(command_itr);
-			command_itr = find_note_with_label(commands, command_itr->target);
-			continue;
-		}
-		else if (command_itr->type == Command_Type::SOUND_RET) {
-			if (call_stack.size() == 0) {
-				break; // song is finished
-			}
-			else {
-				command_itr = call_stack.top();
-				call_stack.pop();
-				visited_labels_during_call.clear();
-				if (tick > start_tick && tick <= end_tick && loop_stack.size() == 0 && call_stack.size() == 0) {
-					base_index = itr_index(commands, command_itr);
-					drumkit_at_base = drumkit;
-				}
-				if (tick > end_tick || (tick == end_tick && loop_stack.size() == 0 && call_stack.size() == 0)) {
-					return base_index;
-				}
-			}
-		}
-		else if (command_itr->type == Command_Type::SPEED) {
-			speed = command_itr->speed.speed;
-		}
-		++command_itr;
-	}
-
-	return -1;
+	Base_Index_Visitor visitor(start_tick, end_tick, drumkit_at_base);
+	traverse_channel(commands, commands.begin(), commands.end(), 1, -1, visitor);
+	return visitor.base_index;
 }
 
-void split_tempo_change_rests(std::vector<Command> &commands, const std::set<int32_t> &tempo_changes) {
+struct Rest_Split_Visitor {
+	std::vector<Command> &commands;
+	const std::set<int32_t> &tempo_changes;
+
+	bool done = false;
+
+	Rest_Split_Visitor(std::vector<Command> &c, const std::set<int32_t> &t) : commands(c), tempo_changes(t) {}
+
 	struct Split_Point {
 		int32_t index;
 		int32_t offset;
 		int32_t speed;
 	};
-
 	std::vector<Split_Point> split_points;
 
-	int32_t tick = 0;
-	int32_t speed = 1;
+	void on_label(const std::string &, int32_t, int32_t, const Note_View &) {}
 
-	auto command_itr = commands.cbegin();
+	void on_note_or_rest(Command_Type type, const Note_View &note, int32_t tick, bool) {
+		if (type != Command_Type::REST) return;
 
-	std::stack<std::pair<decltype(command_itr), int32_t>> loop_stack;
-	std::stack<decltype(command_itr)> call_stack;
-	std::set<std::string> visited_labels_during_call;
-	std::set<std::string> visited_labels_not_during_call;
+		int32_t t_left = tick - note.length * note.speed;
+		for (int32_t tempo_tick : tempo_changes) {
+			if (tempo_tick > t_left && tempo_tick < tick) {
+				int32_t tick_offset = tempo_tick - t_left;
+				if (tick_offset % note.speed == 0) {
+					int32_t index = note.index;
+					int32_t offset = tick_offset / note.speed;
+					bool duplicate = false;
 
-	while (command_itr != commands.end()) {
-		for (const std::string &label : command_itr->labels) {
-			if (call_stack.size() > 0) {
-				visited_labels_during_call.insert(label);
-			}
-			else {
-				visited_labels_not_during_call.insert(label);
-			}
-		}
-
-		if (command_itr->type == Command_Type::NOTE) {
-			tick += command_itr->note.length * speed;
-		}
-		else if (command_itr->type == Command_Type::DRUM_NOTE) {
-			tick += command_itr->drum_note.length * speed;
-		}
-		else if (command_itr->type == Command_Type::REST) {
-			int32_t t_right = tick + command_itr->rest.length * speed;
-
-			for (int32_t tempo_tick : tempo_changes) {
-				if (tempo_tick > tick && tempo_tick < t_right) {
-					int32_t tick_offset = tempo_tick - tick;
-					if (tick_offset % speed == 0) {
-						int32_t index = itr_index(commands, command_itr);
-						int32_t offset = tick_offset / speed;
-						bool duplicate = false;
-
-						for (const Split_Point &sp : split_points) {
-							if (sp.index == index && sp.offset == offset && sp.speed == speed) {
-								duplicate = true;
-								break;
-							}
-						}
-						if (!duplicate) {
-							split_points.push_back({ index, offset, speed });
+					for (const Split_Point &sp : split_points) {
+						if (sp.index == index && sp.offset == offset && sp.speed == note.speed) {
+							duplicate = true;
+							break;
 						}
 					}
-					else {
-						// don't auto-split poorly aligned rests for now...
+					if (!duplicate) {
+						split_points.push_back({ index, offset, note.speed });
 					}
-				}
-			}
-
-			tick = t_right;
-		}
-		else if (command_itr->type == Command_Type::NOTE_TYPE) {
-			speed = command_itr->note_type.speed;
-		}
-		else if (command_itr->type == Command_Type::DRUM_SPEED) {
-			speed = command_itr->drum_speed.speed;
-		}
-		else if (command_itr->type == Command_Type::SOUND_JUMP) {
-			if (
-				!visited_labels_not_during_call.count(command_itr->target) ||
-				(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
-			) {
-				command_itr = find_note_with_label(commands, command_itr->target);
-				continue;
-			}
-			break; // song is finished
-		}
-		else if (command_itr->type == Command_Type::SOUND_LOOP) {
-			if (loop_stack.size() > 0 && loop_stack.top().first == command_itr) {
-				loop_stack.top().second -= 1;
-				if (loop_stack.top().second == 0) {
-					loop_stack.pop();
 				}
 				else {
-					command_itr = find_note_with_label(commands, command_itr->target);
-					continue;
-				}
-			}
-			else {
-				if (command_itr->sound_loop.loop_count == 0) {
-					if (
-						!visited_labels_not_during_call.count(command_itr->target) ||
-						(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
-					) {
-						command_itr = find_note_with_label(commands, command_itr->target);
-						continue;
-					}
-					break; // song is finished
-				}
-				else if (command_itr->sound_loop.loop_count > 1) {
-					// nested loops not allowed
-					assert(loop_stack.size() == 0);
-
-					loop_stack.emplace(command_itr, command_itr->sound_loop.loop_count - 1);
-					command_itr = find_note_with_label(commands, command_itr->target);
-					continue;
+					// don't auto-split poorly aligned rests for now...
 				}
 			}
 		}
-		else if (command_itr->type == Command_Type::SOUND_CALL) {
-			// nested calls not allowed
-			assert(call_stack.size() == 0);
-
-			call_stack.push(command_itr);
-			command_itr = find_note_with_label(commands, command_itr->target);
-			continue;
-		}
-		else if (command_itr->type == Command_Type::SOUND_RET) {
-			if (call_stack.size() == 0) {
-				break; // song is finished
-			}
-			else {
-				command_itr = call_stack.top();
-				call_stack.pop();
-				visited_labels_during_call.clear();
-			}
-		}
-		else if (command_itr->type == Command_Type::SPEED) {
-			speed = command_itr->speed.speed;
-		}
-		++command_itr;
 	}
 
-	std::sort(split_points.begin(), split_points.end(),
-		[](const Split_Point &a, const Split_Point &b) {
-			return a.index < b.index || (a.index == b.index && a.offset < b.offset);
-		}
-	);
+	void on_toggle_noise(int32_t, int32_t) {}
 
-	const auto is_ambiguous = [](const std::vector<Split_Point> &split_points, const Split_Point &split_point) {
-		for (const Split_Point &sp : split_points) {
-			if (sp.index == split_point.index && sp.speed != split_point.speed) {
-				return true;
-			}
-		}
+	bool on_jump(int32_t) {
 		return false;
-	};
+	}
 
-	for (auto sp_itr = split_points.rbegin(); sp_itr != split_points.rend(); ++sp_itr) {
-		if (!is_ambiguous(split_points, *sp_itr)) {
-			assert(commands[sp_itr->index].type == Command_Type::REST);
-			assert(commands[sp_itr->index].rest.length > sp_itr->offset);
-			assert(sp_itr->offset > 0);
+	void on_main_loop_end(const Note_View &, int32_t, bool, bool, int32_t, const std::string &) {}
 
-			Command command = Command(Command_Type::REST);
-			command.rest.length = commands[sp_itr->index].rest.length - sp_itr->offset;
-			commands[sp_itr->index].rest.length = sp_itr->offset;
-			commands.insert(commands.begin() + sp_itr->index + 1, command);
+	void on_song_end(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_loop_start(bool already_in_loop) {
+		assert(!already_in_loop);
+	}
+
+	void on_loop_finished(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_call_start(bool already_in_call) {
+		assert(!already_in_call);
+	}
+
+	void on_call_finished(const Note_View &, int32_t, bool, int32_t) {}
+
+	void on_finished(int32_t) {
+		std::sort(split_points.begin(), split_points.end(),
+			[](const Split_Point &a, const Split_Point &b) {
+				return a.index < b.index || (a.index == b.index && a.offset < b.offset);
+			}
+		);
+
+		const auto is_ambiguous = [](const std::vector<Split_Point> &split_points, const Split_Point &split_point) {
+			for (const Split_Point &sp : split_points) {
+				if (sp.index == split_point.index && sp.speed != split_point.speed) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		for (auto sp_itr = split_points.rbegin(); sp_itr != split_points.rend(); ++sp_itr) {
+			if (!is_ambiguous(split_points, *sp_itr)) {
+				assert(commands[sp_itr->index].type == Command_Type::REST);
+				assert(commands[sp_itr->index].rest.length > sp_itr->offset);
+				assert(sp_itr->offset > 0);
+
+				Command command = Command(Command_Type::REST);
+				command.rest.length = commands[sp_itr->index].rest.length - sp_itr->offset;
+				commands[sp_itr->index].rest.length = sp_itr->offset;
+				commands.insert(commands.begin() + sp_itr->index + 1, command);
+			}
 		}
 	}
+};
+
+void split_tempo_change_rests(std::vector<Command> &commands, const std::set<int32_t> &tempo_changes) {
+	Rest_Split_Visitor visitor(commands, tempo_changes);
+	traverse_channel(commands, commands.begin(), commands.end(), 1, -1, visitor);
 }
 
 Song::Song() {}

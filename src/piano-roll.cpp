@@ -2482,7 +2482,7 @@ void Piano_Roll::build_note_view(
 		}
 		else if (command_itr->type == Command_Type::SOUND_JUMP) {
 			if (
-				!visited_labels_not_during_call.count(command_itr->target) ||
+				(call_stack.size() == 0 && !visited_labels_not_during_call.count(command_itr->target)) ||
 				(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
 			) {
 				command_itr = find_note_with_label(commands, command_itr->target);
@@ -2514,7 +2514,7 @@ void Piano_Roll::build_note_view(
 			else {
 				if (command_itr->sound_loop.loop_count == 0) {
 					if (
-						!visited_labels_not_during_call.count(command_itr->target) ||
+						(call_stack.size() == 0 && !visited_labels_not_during_call.count(command_itr->target)) ||
 						(call_stack.size() > 0 && !visited_labels_during_call.count(command_itr->target))
 					) {
 						command_itr = find_note_with_label(commands, command_itr->target);
