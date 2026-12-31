@@ -209,15 +209,13 @@ void traverse_channel(
 			}
 		}
 
-		bool stacks_empty = (loop_stack.size() == 0 && call_stack.size() == 0);
-
 		if (command_itr->type == Command_Type::NOTE) {
 			note.length = command_itr->note.length;
 			note.pitch = command_itr->note.pitch;
 			tick += note.length * note.speed;
 			note.index = itr_index(commands, command_itr);
 
-			visitor.on_note_or_rest(command_itr->type, note, tick, stacks_empty);
+			visitor.on_note_or_rest(command_itr->type, note, tick, loop_stack.size() > 0, call_stack.size() > 0);
 
 			note.slide_duration = 0;
 			note.slide_octave = 0;
@@ -229,7 +227,7 @@ void traverse_channel(
 			tick += note.length * note.speed;
 			note.index = itr_index(commands, command_itr);
 
-			visitor.on_note_or_rest(command_itr->type, note, tick, stacks_empty);
+			visitor.on_note_or_rest(command_itr->type, note, tick, loop_stack.size() > 0, call_stack.size() > 0);
 		}
 		else if (command_itr->type == Command_Type::REST) {
 			note.length = command_itr->rest.length;
@@ -237,7 +235,7 @@ void traverse_channel(
 			tick += note.length * note.speed;
 			note.index = itr_index(commands, command_itr);
 
-			visitor.on_note_or_rest(command_itr->type, note, tick, stacks_empty);
+			visitor.on_note_or_rest(command_itr->type, note, tick, loop_stack.size() > 0, call_stack.size() > 0);
 
 			note.slide_duration = 0;
 			note.slide_octave = 0;
@@ -307,8 +305,7 @@ void traverse_channel(
 				loop_stack.top().second -= 1;
 				if (loop_stack.top().second == 0) {
 					loop_stack.pop();
-					stacks_empty = (loop_stack.size() == 0 && call_stack.size() == 0);
-					visitor.on_loop_finished(note, tick, stacks_empty, itr_index(commands, command_itr));
+					visitor.on_loop_finished(note, tick, call_stack.size() > 0, itr_index(commands, command_itr));
 				}
 				else {
 					command_itr = find_note_with_label(commands, command_itr->target);
@@ -355,8 +352,7 @@ void traverse_channel(
 				command_itr = call_stack.top();
 				call_stack.pop();
 				visited_labels_during_call.clear();
-				stacks_empty = (loop_stack.size() == 0 && call_stack.size() == 0);
-				visitor.on_call_finished(note, tick, stacks_empty, itr_index(commands, command_itr));
+				visitor.on_call_finished(note, tick, loop_stack.size() > 0, itr_index(commands, command_itr));
 			}
 		}
 		else if (command_itr->type == Command_Type::LOAD_WAVE) {
@@ -418,7 +414,7 @@ struct Channel_Length_Visitor {
 		label_infos.insert({ label, { tick, index, note.speed, note.volume, note.fade, note.drumkit } });
 	}
 
-	void on_note_or_rest(Command_Type type, const Note_View &note, int32_t, bool) {
+	void on_note_or_rest(Command_Type type, const Note_View &note, int32_t, bool, bool) {
 		if (type == Command_Type::DRUM_NOTE && note.drumkit == -1) {
 			result = Parsed_Song::Result::SONG_NO_DRUMKIT_SELECTED;
 			done = true;
@@ -555,7 +551,7 @@ struct Note_View_Visitor {
 
 	void on_label(const std::string &, int32_t, int32_t, const Note_View &) {}
 
-	void on_note_or_rest(Command_Type, const Note_View &note, int32_t tick, bool) {
+	void on_note_or_rest(Command_Type, const Note_View &note, int32_t tick, bool, bool) {
 		if (note.index == target_index && tick >= min_tick) {
 			result = note;
 			done = true;
@@ -609,18 +605,18 @@ struct Base_Index_Visitor {
 
 	void on_label(const std::string &, int32_t, int32_t, const Note_View &) {}
 
-	void check_update_base(int32_t tick, bool stacks_empty, int32_t index, int32_t drumkit) {
-		if (tick > start_tick && tick <= end_tick && stacks_empty) {
+	void check_update_base(int32_t tick, bool in_loop, bool in_call, int32_t index, int32_t drumkit) {
+		if (tick > start_tick && tick <= end_tick && !in_loop && !in_call) {
 			base_index = index;
 			drumkit_at_base = drumkit;
 		}
-		if (tick > end_tick || (tick == end_tick && stacks_empty)) {
+		if (tick > end_tick || (tick == end_tick && !in_loop && !in_call)) {
 			done = true;
 		}
 	}
 
-	void on_note_or_rest(Command_Type, const Note_View &note, int32_t tick, bool stacks_empty) {
-		check_update_base(tick, stacks_empty, note.index, note.drumkit);
+	void on_note_or_rest(Command_Type, const Note_View &note, int32_t tick, bool in_loop, bool in_call) {
+		check_update_base(tick, in_loop, in_call, note.index, note.drumkit);
 	}
 
 	void on_toggle_noise(int32_t, int32_t) {}
@@ -637,16 +633,16 @@ struct Base_Index_Visitor {
 		assert(!already_in_loop);
 	}
 
-	void on_loop_finished(const Note_View &note, int32_t tick, bool stacks_empty, int32_t index) {
-		check_update_base(tick, stacks_empty, index, note.drumkit);
+	void on_loop_finished(const Note_View &note, int32_t tick, bool in_call, int32_t index) {
+		check_update_base(tick, false, in_call, index, note.drumkit);
 	}
 
 	void on_call_start(bool already_in_call) {
 		assert(!already_in_call);
 	}
 
-	void on_call_finished(const Note_View &note, int32_t tick, bool stacks_empty, int32_t index) {
-		check_update_base(tick, stacks_empty, index, note.drumkit);
+	void on_call_finished(const Note_View &note, int32_t tick, bool in_loop, int32_t index) {
+		check_update_base(tick, in_loop, false, index, note.drumkit);
 	}
 
 	void on_finished(int32_t) {
@@ -678,7 +674,7 @@ struct Rest_Split_Visitor {
 
 	void on_label(const std::string &, int32_t, int32_t, const Note_View &) {}
 
-	void on_note_or_rest(Command_Type type, const Note_View &note, int32_t tick, bool) {
+	void on_note_or_rest(Command_Type type, const Note_View &note, int32_t tick, bool, bool) {
 		if (type != Command_Type::REST) return;
 
 		int32_t t_left = tick - note.length * note.speed;
