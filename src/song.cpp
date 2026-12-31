@@ -1839,7 +1839,7 @@ void resize_channel(int32_t selected_channel, std::vector<Command> &commands, co
 				commands[base_loop_index].type != Command_Type::DRUM_NOTE &&
 				commands[base_loop_index].type != Command_Type::REST &&
 				commands[base_loop_index].type != Command_Type::SOUND_CALL &&
-				!(commands[base_loop_index].type == Command_Type::SOUND_LOOP && commands[base_loop_index].sound_loop.loop_count != 0)
+				!(commands[base_loop_index].type == Command_Type::SOUND_LOOP && commands[base_loop_index].sound_loop.loop_count > 1)
 			) {
 				if (base_loop_index == original_info.loop_index) {
 					base_loop_index = 0;
@@ -1849,7 +1849,7 @@ void resize_channel(int32_t selected_channel, std::vector<Command> &commands, co
 				assert(commands[base_loop_index].type != Command_Type::SOUND_RET);
 				if (
 					commands[base_loop_index].type == Command_Type::SOUND_JUMP ||
-					commands[base_loop_index].type == Command_Type::SOUND_LOOP
+					(commands[base_loop_index].type == Command_Type::SOUND_LOOP && commands[base_loop_index].sound_loop.loop_count == 0)
 				) {
 					int32_t next_index = itr_index(commands, find_note_with_label(commands, commands[base_loop_index].target));
 					if (next_index == original_info.loop_index) break;
@@ -2044,7 +2044,7 @@ void resize_channel(int32_t selected_channel, std::vector<Command> &commands, co
 				commands[base_end_index].type != Command_Type::DRUM_NOTE &&
 				commands[base_end_index].type != Command_Type::REST &&
 				commands[base_end_index].type != Command_Type::SOUND_CALL &&
-				!(commands[base_end_index].type == Command_Type::SOUND_LOOP && commands[base_end_index].sound_loop.loop_count != 0)
+				!(commands[base_end_index].type == Command_Type::SOUND_LOOP && commands[base_end_index].sound_loop.loop_count > 1)
 			) {
 				if (base_end_index == info.end_index) {
 					base_end_index = std::max(info.loop_index, 0);
@@ -2054,7 +2054,7 @@ void resize_channel(int32_t selected_channel, std::vector<Command> &commands, co
 				assert(commands[base_end_index].type != Command_Type::SOUND_RET);
 				if (
 					commands[base_end_index].type == Command_Type::SOUND_JUMP ||
-					commands[base_end_index].type == Command_Type::SOUND_LOOP
+					(commands[base_end_index].type == Command_Type::SOUND_LOOP && commands[base_end_index].sound_loop.loop_count == 0)
 				) {
 					int32_t next_index = itr_index(commands, find_note_with_label(commands, commands[base_end_index].target));
 					if (next_index == info.end_index) break;

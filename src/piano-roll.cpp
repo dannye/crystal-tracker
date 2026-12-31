@@ -5035,7 +5035,7 @@ bool Piano_Roll::delete_call(Song &song, bool dry_run) {
 			erasable = false;
 			break;
 		}
-		else if (command.type == Command_Type::SOUND_LOOP) {
+		else if (command.type == Command_Type::SOUND_LOOP && command.sound_loop.loop_count > 1) {
 			if (!snippet_contains_label(snippet, command.target)) {
 				erasable = false;
 				break;
@@ -5120,7 +5120,7 @@ bool Piano_Roll::unpack_call(Song &song, bool dry_run) {
 			erasable = false;
 			break;
 		}
-		else if (command.type == Command_Type::SOUND_LOOP) {
+		else if (command.type == Command_Type::SOUND_LOOP && command.sound_loop.loop_count > 1) {
 			if (!snippet_contains_label(snippet, command.target)) {
 				erasable = false;
 				break;
@@ -5157,7 +5157,7 @@ bool Piano_Roll::unpack_call(Song &song, bool dry_run) {
 
 	std::set<std::string> loop_targets;
 	for (const Command &command : snippet) {
-		if (command.type == Command_Type::SOUND_LOOP) {
+		if (command.type == Command_Type::SOUND_LOOP && command.sound_loop.loop_count > 1) {
 			if (!snippet_contains_label(snippet, command.target)) return false;
 			loop_targets.insert(command.target);
 		}
@@ -5334,7 +5334,7 @@ bool Piano_Roll::create_call(Song &song, bool dry_run) {
 
 	std::set<std::string> loop_targets;
 	for (const Command &command : snippet) {
-		if (command.type == Command_Type::SOUND_LOOP) {
+		if (command.type == Command_Type::SOUND_LOOP && command.sound_loop.loop_count > 1) {
 			if (!snippet_contains_label(snippet, command.target)) return false;
 			loop_targets.insert(command.target);
 		}
