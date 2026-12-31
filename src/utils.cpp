@@ -133,25 +133,30 @@ bool parse_value(std::string s, int32_t &v) {
 			if (s.empty()) return false;
 			scale = -1;
 		}
+
+		int32_t base = 10;
 		if (s[0] == '$') {
 			s.erase(0, 1);
 			if (s.empty() || !is_hex(s)) return false;
-			v = (int32_t)strtol(s.c_str(), NULL, 16) * scale;
+			base = 16;
 		}
 		else if (s[0] == '&') {
 			s.erase(0, 1);
 			if (s.empty() || !is_octal(s)) return false;
-			v = (int32_t)strtol(s.c_str(), NULL, 8) * scale;
+			base = 8;
 		}
 		else if (s[0] == '%') {
 			s.erase(0, 1);
 			if (s.empty() || !is_binary(s)) return false;
-			v = (int32_t)strtol(s.c_str(), NULL, 2) * scale;
+			base = 2;
 		}
 		else {
 			if (!is_decimal(s)) return false;
-			v = (int32_t)strtol(s.c_str(), NULL, 10) * scale;
 		}
+
+		long long value = strtoll(s.c_str(), NULL, base);
+		if (value > INT32_MAX) return false;
+		v = (int32_t)(value) * scale;
 		return true;
 	}
 	return false;
