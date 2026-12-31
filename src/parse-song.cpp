@@ -236,6 +236,7 @@ static bool get_bool_and_bool(std::istringstream &iss, int32_t &b1, int32_t &b2)
 		return false;
 	}
 	std::string s = l.substr(0, p);
+	trim(s);
 	if (s == "TRUE") {
 		b1 = true;
 	}
