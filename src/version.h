@@ -5,7 +5,7 @@
 
 #define PROGRAM_AUTHOR "dannye"
 
-#define CURRENT_YEAR "2026"
+#define CURRENT_YEAR "2027"
 
 #define PROGRAM_VERSION 0,9,1
 #ifdef _DEBUG
